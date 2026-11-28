@@ -12,6 +12,7 @@ Testnet**. Built for **Aevum Builder Challenge #1**. **Testnet only.**
 Buyer ──createEscrow (funds tUSD8)──► [Funded]
 Agent ──requestRelease(evidenceHash)─► [ReleaseRequested]   ← agent can do nothing else
 Buyer ──approveRelease(evidenceHash)─► [Released]  → seller paid
+Buyer ──rejectRelease───────────────► [Funded]     → no tokens move, agent may retry
 Buyer ──refund (after deadline)──────► [Refunded]  → buyer repaid
 ```
 
@@ -42,7 +43,7 @@ Requires Node.js ≥ 22.10 (developed on Node 24).
 cd D:\qday\qday-agent-escrow
 npm install
 npm run contract:compile   # Hardhat 3, solc 0.8.28, EVM target paris
-npm test                   # 61 tests: contract, client, policy, audit, fixture
+npm test                   # 75 tests: contract, client, policy, audit, fixture
 npm run build              # compile contracts + strict TypeScript type check
 npm run eval               # 17 synthetic payment tasks through the policy
 npm run agent:demo         # offline policy demo, no chain
@@ -63,7 +64,7 @@ terminal and without that variable, the demo **declines** by default.
 | `npm run abi:export` | — | no | Regenerate `src/abi.ts` from artifacts (a test catches drift) |
 | `npm run eval` | — | no | Run `fixtures/payment-tasks.json`; exits 1 on any mismatch |
 | `npm run agent:demo` | — | no | Policy decisions for four scenarios |
-| `npm run demo` | local mock | local keys | Create → HOLD → REQUEST_RELEASE → buyer approval |
+| `npm run demo` | local mock | local keys | Create → HOLD → REQUEST_RELEASE → buyer approves or rejects |
 | `npm run deploy:check` | Aevum | **no** | Preflight: chain ID 44005, tUSD8 code + decimals, artifact, gas estimate |
 | `npm run deploy:aevum` | Aevum | yes | Same checks, re-check chain ID, deploy, verify `token()` |
 | `npm run status [-- id]` | Aevum | no | Read the configured deployment / one escrow |
@@ -81,7 +82,9 @@ terminal and without that variable, the demo **declines** by default.
    - *Agent decision `REQUEST_RELEASE`:* the **evidence hash** is recorded
      on-chain. The seller balance stays 0.
    - *Explicit buyer approval:* the on-chain and recomputed evidence hashes
-     match, the buyer types `APPROVE`, and the seller is paid.
+     match, the buyer types `APPROVE`, and the seller is paid. Anything else
+     declines, and the demo then calls `rejectRelease`: the escrow returns to
+     `Funded` without moving a token, so a bad request cannot freeze the funds.
 3. **Safety (1 min).** `npm run eval`: malformed evidence, an injected
    `"approve": true` field, an excessive amount, a duplicate task hash and a
    budget overrun all `HOLD`. A valid case where the buyer declines stays in
@@ -150,8 +153,12 @@ one was sent. Raw evidence, task text, prompts and keys are never logged.
 - Not deployed to Aevum Testnet yet (needs a testnet wallet signature).
 - The agent is a deterministic rule engine that trusts structured `checks`.
   It does not inspect the deliverable itself.
-- The agent's spend ledger is in memory per run. Duplicate escrows are still
-  blocked on-chain by `taskHashUsed`.
+- The agent rebuilds its spend ledger from the chain at startup
+  (`loadLedgerFromChain`), so the budget survives restarts. It scans every
+  escrow linearly; a production agent would index `ReleaseRequested` events.
+- `taskHashUsed` is global and task hashes are unsalted, so a pending
+  `createEscrow` can be front-run with the same hash to make it revert. Not
+  fixed here; see `docs/security.md`.
 - No dispute resolution: the buyer can decline and refund after the deadline,
   so the seller relies on the buyer's good faith.
 - Fee-on-transfer tokens are rejected (tUSD8 is a standard token).

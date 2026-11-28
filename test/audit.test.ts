@@ -57,6 +57,12 @@ describe("audit log", () => {
     assert.throws(() => createAuditRecord({ ...base, txHash: null }));
   });
 
+  it("rejects a timestamp that is not a real Date", () => {
+    // An object with a custom toISOString used to inject arbitrary text.
+    const fake = { toISOString: () => "LEAK: raw evidence text" } as unknown as Date;
+    assert.throws(() => createAuditRecord({ ...base, timestamp: fake }), /timestamp/);
+  });
+
   it("appends JSON lines", () => {
     const dir = mkdtempSync(join(tmpdir(), "qday-audit-"));
     try {

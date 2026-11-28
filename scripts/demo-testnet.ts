@@ -50,7 +50,8 @@ async function main(): Promise<void> {
       now: async () => Number((await publicClient.getBlock()).timestamp),
       txLink: explorerTxUrl,
       addressLink: explorerAddressUrl,
-      confirmBuyer: terminalConfirm,
+      // No auto-approve on a real chain: the human step is the point.
+      confirmBuyer: (question) => terminalConfirm(question, false),
     },
     { amount, durationSeconds: Number(process.env.DEMO_DURATION_SECONDS ?? 3_600) },
   );

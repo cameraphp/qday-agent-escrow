@@ -156,7 +156,86 @@ describe("AgentEscrow — buyer-only release approval", () => {
       .filter((x) => x.type === "function" && x.stateMutability !== "view")
       .map((x) => (x as { name: string }).name)
       .sort();
-    assert.deepEqual(writes, ["approveRelease", "createEscrow", "refund", "requestRelease"]);
+    assert.deepEqual(writes, ["approveRelease", "createEscrow", "refund", "rejectRelease", "requestRelease"]);
+  });
+});
+
+describe("AgentEscrow — buyer can reject a bad release request", () => {
+  it("lets only the buyer reject", async () => {
+    const f = await deployFixture();
+    const { id } = await f.createFunded();
+    await f.escrow.write.requestRelease([id, EVIDENCE], { account: f.agent.account });
+    for (const who of [f.agent, f.seller, f.stranger]) {
+      await expectCustomError(f.escrow.write.rejectRelease([id], { account: who.account }), "NotBuyer");
+    }
+    assert.equal((await f.escrow.read.getEscrow([id])).status, Status.ReleaseRequested);
+  });
+
+  it("returns the escrow to Funded and clears the evidence hash", async () => {
+    const f = await deployFixture();
+    const { id, amount } = await f.createFunded();
+    await f.escrow.write.requestRelease([id, EVIDENCE], { account: f.agent.account });
+    await f.escrow.write.rejectRelease([id], { account: f.buyer.account });
+
+    const e = await f.escrow.read.getEscrow([id]);
+    assert.equal(e.status, Status.Funded);
+    assert.equal(e.evidenceHash, zeroHash);
+    assert.equal(await f.token.read.balanceOf([f.escrow.address]), amount);
+    const logs = await f.escrow.getEvents.ReleaseRejected({ id }, { fromBlock: 0n });
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0]?.args.buyer?.toLowerCase(), f.buyer.account.address.toLowerCase());
+  });
+
+  it("lets the agent request again after a rejection, so a bad request cannot lock the buyer", async () => {
+    const f = await deployFixture();
+    const { id } = await f.createFunded();
+    // A compromised agent files a garbage request immediately.
+    await f.escrow.write.requestRelease([id, hashOf("garbage")], { account: f.agent.account });
+    await f.escrow.write.rejectRelease([id], { account: f.buyer.account });
+    // The normal flow continues with proper evidence.
+    const good = hashOf("evidence-v2");
+    await f.escrow.write.requestRelease([id, good], { account: f.agent.account });
+    assert.equal((await f.escrow.read.getEscrow([id])).evidenceHash, good);
+    await f.escrow.write.approveRelease([id, good], { account: f.buyer.account });
+    assert.equal((await f.escrow.read.getEscrow([id])).status, Status.Released);
+  });
+
+  it("only accepts a rejection while a request is pending", async () => {
+    const f = await deployFixture();
+    const { id } = await f.createFunded();
+    await expectCustomError(f.escrow.write.rejectRelease([id], { account: f.buyer.account }), "InvalidStatus");
+    await f.escrow.write.requestRelease([id, EVIDENCE], { account: f.agent.account });
+    await f.escrow.write.approveRelease([id, EVIDENCE], { account: f.buyer.account });
+    await expectCustomError(f.escrow.write.rejectRelease([id], { account: f.buyer.account }), "InvalidStatus");
+  });
+
+  it("does not let a rejection move funds", async () => {
+    const f = await deployFixture();
+    const { id, amount } = await f.createFunded();
+    await f.escrow.write.requestRelease([id, EVIDENCE], { account: f.agent.account });
+    await f.escrow.write.rejectRelease([id], { account: f.buyer.account });
+    assert.equal(await f.token.read.balanceOf([f.escrow.address]), amount);
+    assert.equal(await f.token.read.balanceOf([f.buyer.account.address]), 1_000n * MICRO - amount);
+  });
+});
+
+describe("AgentEscrow — deadline boundary", () => {
+  it("rejects a refund at exactly the deadline", async () => {
+    const f = await deployFixture();
+    const { id, deadline } = await f.createFunded();
+    await f.testClient.setNextBlockTimestamp({ timestamp: deadline });
+    await expectCustomError(f.escrow.write.refund([id], { account: f.buyer.account }), "DeadlineNotReached");
+    await f.increaseTime(1n);
+    await f.escrow.write.refund([id], { account: f.buyer.account });
+    assert.equal((await f.escrow.read.getEscrow([id])).status, Status.Refunded);
+  });
+
+  it("still accepts an agent request at exactly the deadline", async () => {
+    const f = await deployFixture();
+    const { id, deadline } = await f.createFunded();
+    await f.testClient.setNextBlockTimestamp({ timestamp: deadline });
+    await f.escrow.write.requestRelease([id, EVIDENCE], { account: f.agent.account });
+    assert.equal((await f.escrow.read.getEscrow([id])).status, Status.ReleaseRequested);
   });
 });
 
@@ -235,6 +314,7 @@ describe("AgentEscrow — replay and state-transition rejection", () => {
     const f = await deployFixture();
     await expectCustomError(f.escrow.write.requestRelease([99n, EVIDENCE], { account: f.agent.account }), "NotAgent");
     await expectCustomError(f.escrow.write.approveRelease([99n, EVIDENCE], { account: f.buyer.account }), "NotBuyer");
+    await expectCustomError(f.escrow.write.rejectRelease([99n], { account: f.buyer.account }), "NotBuyer");
     await expectCustomError(f.escrow.write.refund([99n], { account: f.buyer.account }), "NotBuyer");
   });
 });

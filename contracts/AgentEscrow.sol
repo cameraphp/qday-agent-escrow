@@ -71,6 +71,7 @@ contract AgentEscrow {
     );
     event ReleaseRequested(uint256 indexed id, address indexed agent, bytes32 evidenceHash);
     event ReleaseApproved(uint256 indexed id, address indexed buyer, address indexed seller, uint256 amount);
+    event ReleaseRejected(uint256 indexed id, address indexed buyer);
     event Refunded(uint256 indexed id, address indexed buyer, uint256 amount);
 
     error ZeroAddress();
@@ -176,6 +177,27 @@ contract AgentEscrow {
         emit ReleaseApproved(id, msg.sender, seller, amount);
 
         _safeTransfer(seller, amount);
+    }
+
+    // ---------------------------------------------------------------------
+    // Buyer: reject a bad request (no tokens move)
+    // ---------------------------------------------------------------------
+
+    /// @notice The buyer refuses the agent's request and returns the escrow to
+    ///         `Funded`, clearing the evidence hash. This exists so a single
+    ///         bad or malicious `requestRelease` cannot lock the buyer out of
+    ///         the normal flow: after a reject, the agent may request again
+    ///         with proper evidence. No tokens move in either direction.
+    /// @dev Buyer-only and only from `ReleaseRequested`, so it cannot be used
+    ///      to pull funds back early; the deadline still gates `refund`.
+    function rejectRelease(uint256 id) external {
+        Escrow storage e = _escrows[id];
+        if (msg.sender != e.buyer) revert NotBuyer(); // also covers unknown ids
+        _requireStatus(e, Status.ReleaseRequested);
+
+        e.evidenceHash = bytes32(0);
+        e.status = Status.Funded;
+        emit ReleaseRejected(id, msg.sender);
     }
 
     // ---------------------------------------------------------------------

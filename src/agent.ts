@@ -145,9 +145,16 @@ export function evaluate(input: EvaluationInput): AgentEvaluation {
   if (input.evidence === null || input.evidence === undefined) {
     return hold(["MISSING_EVIDENCE"], known);
   }
-  const evidenceHash = safeHash(input.evidence);
+  // Validate first, then hash the validated object. Hashing the raw input and
+  // validating it in a separate pass lets a getter (or any object with side
+  // effects) answer differently to each read, so the recorded hash would not
+  // describe the evidence the policy actually approved.
   const evidence = parseEvidence(input.evidence);
-  if (!evidence) return hold(["MALFORMED_EVIDENCE"], { ...known, evidenceHash });
+  if (!evidence) {
+    // Malformed input still gets a hash for the audit trail, when it has one.
+    return hold(["MALFORMED_EVIDENCE"], { ...known, evidenceHash: safeHash(input.evidence) });
+  }
+  const evidenceHash = computeEvidenceHash(evidence);
 
   // From here on everything is well-formed; collect every failing rule so the
   // buyer sees the full picture, not just the first problem.
@@ -212,7 +219,9 @@ function checkDuplicate(taskHash: Hex, ledger: AgentLedger): ReasonCode[] {
 function checkRequiredChecks(task: PaymentTask, evidence: Evidence): ReasonCode[] {
   const reasons = new Set<ReasonCode>();
   for (const name of task.requiredChecks) {
-    const result = evidence.checks[name];
+    // Own properties only: a polluted Object.prototype must not satisfy a
+    // required check, and a name like "constructor" must read as missing.
+    const result = Object.hasOwn(evidence.checks, name) ? evidence.checks[name] : undefined;
     if (result === undefined) reasons.add("REQUIRED_CHECK_MISSING");
     else if (result !== true) reasons.add("REQUIRED_CHECK_FAILED");
   }
@@ -293,8 +302,14 @@ export function parseEvidence(raw: unknown): Evidence | null {
   if (!isUnixSeconds(submittedAt) || !isPlainObject(checks)) return null;
   const entries = Object.entries(checks);
   if (entries.length > MAX_CHECKS) return null;
-  if (!entries.every(([k, v]) => CHECK_NAME.test(k) && typeof v === "boolean")) return null;
-  return { schema, taskHash, deliverableHash, checks: checks as Record<string, boolean>, submittedAt };
+  // Copy into a null-prototype map so the returned evidence carries no
+  // inherited keys, whatever the caller passed in.
+  const clean: Record<string, boolean> = Object.create(null) as Record<string, boolean>;
+  for (const [key, value] of entries) {
+    if (!CHECK_NAME.test(key) || typeof value !== "boolean") return null;
+    clean[key] = value;
+  }
+  return { schema, taskHash, deliverableHash, checks: clean, submittedAt };
 }
 
 /** Hash of whatever was submitted, for the audit trail; null if not JSON-encodable. */

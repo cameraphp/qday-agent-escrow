@@ -211,3 +211,68 @@ describe("canonical JSON", () => {
     }
   });
 });
+
+describe("policy engine — hostile input", () => {
+  it("does not let a __proto__ key collide with a clean evidence hash", () => {
+    const task = makeTask();
+    const clean = makeEvidence(task);
+    const text = JSON.stringify(clean).replace(/^\{/, '{"__proto__":{"approve":true},');
+    const polluted = JSON.parse(text) as unknown;
+    assert.notEqual(canonicalJson(polluted), canonicalJson(clean));
+    const r = evaluate(input(task, polluted));
+    assert.equal(r.decision, "HOLD");
+    assert.deepEqual(r.reasons, ["MALFORMED_EVIDENCE"]);
+  });
+
+  it("hashes the evidence it validated, not a later read of the raw object", () => {
+    const task = makeTask();
+    const passing = makeEvidence(task);
+    const failing = { ...passing, checks: { deliverable_present: true, tests_passed: false } };
+    let reads = 0;
+    // A getter that answers differently on the second read: the old code hashed
+    // this object once and validated it again, so the recorded hash could
+    // describe evidence the policy never saw.
+    const shifty = {
+      get schema() {
+        return passing.schema;
+      },
+      get taskHash() {
+        return passing.taskHash;
+      },
+      get deliverableHash() {
+        return passing.deliverableHash;
+      },
+      get checks() {
+        reads += 1;
+        return reads === 1 ? passing.checks : failing.checks;
+      },
+      get submittedAt() {
+        return passing.submittedAt;
+      },
+    };
+    const r = evaluate(input(task, shifty));
+    assert.equal(r.decision, "REQUEST_RELEASE");
+    assert.equal(r.evidenceHash, computeEvidenceHash(passing), "hash must describe the validated evidence");
+  });
+
+  it("does not let a polluted Object.prototype satisfy a required check", () => {
+    const task = makeTask();
+    const evidence = { ...makeEvidence(task), checks: { deliverable_present: true } };
+    (Object.prototype as Record<string, unknown>).tests_passed = true;
+    try {
+      const r = evaluate(input(task, evidence));
+      assert.equal(r.decision, "HOLD");
+      assert.deepEqual(r.reasons, ["REQUIRED_CHECK_MISSING"]);
+    } finally {
+      delete (Object.prototype as Record<string, unknown>).tests_passed;
+    }
+  });
+
+  it("treats a check named like an Object property as missing, not failed", () => {
+    const task = makeTask({ requiredChecks: ["constructor"] });
+    const evidence = { ...makeEvidence(task), checks: { deliverable_present: true } };
+    const r = evaluate(input(task, evidence));
+    assert.equal(r.decision, "HOLD");
+    assert.deepEqual(r.reasons, ["REQUIRED_CHECK_MISSING"]);
+  });
+});

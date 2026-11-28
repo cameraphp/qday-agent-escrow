@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DEFAULT_POLICY, EVIDENCE_SCHEMA, TASK_SCHEMA, computeEvidenceHash, computeTaskHash, emptyLedger, type Evidence, type PaymentTask } from "../src/agent.ts";
-import { runAgent } from "../src/agent-service.ts";
+import { loadLedgerFromChain, runAgent } from "../src/agent-service.ts";
 import { MemoryAuditSink } from "../src/audit.ts";
 import { LOCAL_HARDHAT_CHAIN_ID, WrongChainError } from "../src/config.ts";
 import { createAgentActions, createBuyerActions, createEscrowReader, type EscrowTarget } from "../src/escrow-client.ts";
@@ -133,5 +133,27 @@ describe("agent service", () => {
       ),
       /is not the agent/,
     );
+  });
+
+  it("rebuilds the budget from the chain, so a fresh ledger cannot bypass the cap", async () => {
+    const s = await setup(30n * MICRO);
+    await runAgent(
+      { reader: s.reader, agent: s.agent, audit: new MemoryAuditSink() },
+      { escrowId: s.escrowId, task: s.task, evidence: s.evidence, policy: DEFAULT_POLICY, ledger: emptyLedger(), now: Number(await s.f.now()), chainId: LOCAL_HARDHAT_CHAIN_ID },
+    );
+    const ledger = await loadLedgerFromChain(s.reader, s.agent.account);
+    assert.equal(ledger.totalRequested, 30n * MICRO);
+    assert.ok(ledger.requestedTaskHashes.has(computeTaskHash(s.task)));
+  });
+
+  it("does not count a rejected request against the budget", async () => {
+    const s = await setup(30n * MICRO);
+    const evidenceHash = computeEvidenceHash(s.evidence);
+    await s.agent.requestRelease(s.escrowId, evidenceHash);
+    assert.equal((await loadLedgerFromChain(s.reader, s.agent.account)).totalRequested, 30n * MICRO);
+    await s.buyer.rejectRelease(s.escrowId);
+    const after = await loadLedgerFromChain(s.reader, s.agent.account);
+    assert.equal(after.totalRequested, 0n);
+    assert.equal(after.requestedTaskHashes.size, 0);
   });
 });

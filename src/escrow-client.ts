@@ -40,6 +40,20 @@ export interface TxResult {
   receipt: TransactionReceipt;
 }
 
+/**
+ * A transaction that was broadcast but did not succeed on inclusion. It carries
+ * the hash, because that is exactly the value an audit trail must not lose: the
+ * transaction exists on-chain even though it reverted.
+ */
+export class TransactionRevertedError extends Error {
+  readonly hash: Hash;
+  constructor(hash: Hash, status: string) {
+    super(`Transaction ${hash} did not succeed (receipt status: ${status})`);
+    this.name = "TransactionRevertedError";
+    this.hash = hash;
+  }
+}
+
 export type AnyPublicClient = PublicClient<Transport, Chain | undefined>;
 export type SignerClient = WalletClient<Transport, Chain | undefined, Account>;
 
@@ -113,6 +127,8 @@ export interface BuyerActions {
   createEscrow(params: CreateEscrowParams): Promise<TxResult & { escrowId: bigint }>;
   /** Explicit human step: the buyer restates the evidence hash they reviewed. */
   approveRelease(id: bigint, expectedEvidenceHash: Hex): Promise<TxResult>;
+  /** Refuses the agent's request and returns the escrow to Funded. No tokens move. */
+  rejectRelease(id: bigint): Promise<TxResult>;
   refund(id: bigint): Promise<TxResult>;
 }
 
@@ -155,11 +171,12 @@ export function createBuyerActions(target: EscrowTarget, wallet: SignerClient): 
       return { ...result, escrowId: created.args.id };
     },
     approveRelease: (id, expectedEvidenceHash) => send("approveRelease", [id, expectedEvidenceHash]),
+    rejectRelease: (id) => send("rejectRelease", [id]),
     refund: (id) => send("refund", [id]),
   };
 }
 
-type WriteName = "createEscrow" | "requestRelease" | "approveRelease" | "refund";
+type WriteName = "createEscrow" | "requestRelease" | "approveRelease" | "rejectRelease" | "refund";
 type WriteArgs<F extends WriteName> = ContractFunctionArgs<typeof agentEscrowAbi, "nonpayable", F>;
 
 function makeSender(target: EscrowTarget, wallet: SignerClient) {
@@ -185,6 +202,6 @@ function makeSender(target: EscrowTarget, wallet: SignerClient) {
 
 async function confirm(publicClient: AnyPublicClient, hash: Hash): Promise<TxResult> {
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
-  if (receipt.status !== "success") throw new Error(`Transaction ${hash} reverted`);
+  if (receipt.status !== "success") throw new TransactionRevertedError(hash, receipt.status);
   return { hash, receipt };
 }

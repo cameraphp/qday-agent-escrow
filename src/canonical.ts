@@ -25,8 +25,14 @@ function normalize(value: unknown, depth: number): Json {
     return value;
   }
   if (Array.isArray(value)) return value.map((item) => normalize(item, depth + 1));
-  if (typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
-    const out: { [key: string]: Json } = {};
+  // Plain objects and null-prototype maps are data; class instances are not.
+  const proto = typeof value === "object" ? Object.getPrototypeOf(value) : undefined;
+  if (typeof value === "object" && (proto === Object.prototype || proto === null)) {
+    // Null-prototype accumulator on purpose: a plain `{}` would treat a
+    // "__proto__" key as a prototype assignment and silently drop it, so
+    // `{"x":1,"__proto__":{"a":1}}` would hash the same as `{"x":1}`. With no
+    // prototype, "__proto__" becomes an ordinary own key and is encoded.
+    const out: { [key: string]: Json } = Object.create(null) as { [key: string]: Json };
     for (const key of Object.keys(value).sort()) {
       const item = (value as Record<string, unknown>)[key];
       if (item === undefined) throw new TypeError(`canonicalJson: undefined at "${key}"`);

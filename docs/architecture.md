@@ -24,6 +24,11 @@
  └───────────────────────────────────────────┘           buyer (human, own key)
 ```
 
+`ReleaseRequested` also has a buyer-only exit back to `Funded`: `rejectRelease`
+clears the evidence hash and moves no tokens. Without it, one bad (or
+malicious) request would be enough to keep the buyer out of the normal flow
+until the deadline.
+
 ## Modules
 
 | File | Role | Talks to chain? |
@@ -33,7 +38,7 @@
 | `src/agent.ts` | Policy engine: pure, deterministic, no I/O | no |
 | `src/canonical.ts` | Canonical JSON + keccak256 for task/evidence hashes | no |
 | `src/escrow-client.ts` | Typed viem reads; writes split into `AgentActions` / `BuyerActions` | yes |
-| `src/agent-service.ts` | Read escrow → evaluate → audit → maybe `requestRelease` | yes (via client) |
+| `src/agent-service.ts` | Read escrow → evaluate → audit → maybe `requestRelease`; rebuilds the spend ledger from chain | yes (via client) |
 | `src/audit.ts` | Allowlisted audit record + JSONL sink | no |
 | `src/eval-runner.ts`, `src/eval.ts` | Runs `fixtures/payment-tasks.json` | no |
 | `src/demo-flow.ts` | The demo script, shared by local and testnet entry points | yes (via client) |
@@ -44,9 +49,12 @@
 - **Two separate decisions.** The agent's output type is `"HOLD" | "REQUEST_RELEASE"`.
   The only function that pays the seller, `approveRelease`, checks
   `msg.sender == buyer`. Even a compromised agent key can at most mark an
-  escrow `ReleaseRequested`.
+  escrow `ReleaseRequested`, and the buyer can undo that with `rejectRelease`.
 - **Approval binds to evidence.** The buyer passes the evidence hash they
   reviewed; the contract reverts with `EvidenceMismatch` if it differs.
+- **Rejection is free.** `rejectRelease` returns the escrow to `Funded` without
+  moving tokens, so a bad request costs the buyer nothing and the agent can
+  retry with proper evidence.
 - **Create = fund.** `createEscrow` pulls the tokens in the same transaction,
   so there is no "created but unfunded" state.
 - **Hashes on-chain, data off-chain.** `taskHash` and `evidenceHash` are
@@ -57,6 +65,9 @@
   amount the buyer funds; the agent refuses to request releases above
   `maxAmountPerTask` or beyond `maxTotalRequested`. This is a limit on the
   agent's own behaviour, not a substitute for the buyer's approval.
+- **The budget is derived from the chain.** `loadLedgerFromChain` rebuilds the
+  ledger from escrows whose `evidenceHash` is set and whose agent is this key,
+  so starting a new process does not reset the cumulative cap.
 
 ## Future LLM integration (not implemented)
 

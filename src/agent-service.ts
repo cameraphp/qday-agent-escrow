@@ -3,10 +3,35 @@
  * agent's single write capability (`requestRelease`). The service receives an
  * `AgentActions` handle, which by construction cannot approve or refund.
  */
-import { getAddress } from "viem";
+import { getAddress, type Address, type Hex } from "viem";
 import { evaluate, recordRequest, type AgentEvaluation, type AgentLedger, type PolicyConfig } from "./agent.ts";
 import { createAuditRecord, type AuditSink } from "./audit.ts";
-import type { AgentActions, EscrowReader, TxResult } from "./escrow-client.ts";
+import { TransactionRevertedError, type AgentActions, type EscrowReader, type TxResult } from "./escrow-client.ts";
+
+const ZERO32 = `0x${"0".repeat(64)}`;
+
+/**
+ * Rebuilds the agent's ledger from the chain instead of trusting caller state,
+ * so the cumulative budget and the duplicate check survive across runs.
+ *
+ * An escrow counts as "requested" when its `evidenceHash` is non-zero: that
+ * field is written by `requestRelease`, cleared by `rejectRelease`, and never
+ * set otherwise. Linear in `escrowCount`, which is fine for a demo; a
+ * production agent would index `ReleaseRequested` events instead.
+ */
+export async function loadLedgerFromChain(reader: EscrowReader, agent: Address): Promise<AgentLedger> {
+  const count = await reader.escrowCount();
+  const requestedTaskHashes = new Set<Hex>();
+  let totalRequested = 0n;
+  for (let id = 1n; id <= count; id++) {
+    const e = await reader.getEscrow(id);
+    if (e.evidenceHash === ZERO32) continue;
+    if (getAddress(e.agent) !== getAddress(agent)) continue;
+    requestedTaskHashes.add(e.taskHash);
+    totalRequested += e.amount;
+  }
+  return { requestedTaskHashes, totalRequested };
+}
 
 export interface AgentRunInput {
   escrowId: bigint;
@@ -64,7 +89,10 @@ export async function runAgent(
     deps.audit.append(createAuditRecord({ ...base, txHash: tx.hash, txStatus: "confirmed" }));
     return { evaluation, tx, ledger: recordRequest(input.ledger, evaluation) };
   } catch (error) {
-    deps.audit.append(createAuditRecord({ ...base, txHash: null, txStatus: "failed" }));
+    // Keep the hash of a transaction that was broadcast and then reverted: the
+    // audit trail is useless if the one identifier that matters is dropped.
+    const failedHash = error instanceof TransactionRevertedError ? error.hash : null;
+    deps.audit.append(createAuditRecord({ ...base, txHash: failedHash, txStatus: "failed" }));
     throw error;
   }
 }

@@ -42,9 +42,15 @@ const ACTIONS: readonly string[] = ["AGENT_DECISION", "BUYER_APPROVAL", "BUYER_R
 const TX_STATUSES: readonly string[] = ["not_sent", "confirmed", "failed"];
 
 export function createAuditRecord(input: AuditInput): AuditRecord {
+  // A real Date only. An object with a custom `toISOString` could otherwise
+  // inject arbitrary text (for example raw evidence) into the log.
+  const at = input.timestamp ?? new Date();
+  if (!(at instanceof Date) || Number.isNaN(at.getTime())) {
+    throw new TypeError("Invalid audit record field: timestamp");
+  }
   const record: AuditRecord = {
     schema: AUDIT_SCHEMA,
-    timestamp: (input.timestamp ?? new Date()).toISOString(),
+    timestamp: at.toISOString(),
     action: input.action,
     decision: input.decision,
     reasons: [...input.reasons],
@@ -66,6 +72,7 @@ function validate(r: AuditRecord): void {
   };
   if (!ACTIONS.includes(r.action)) fail("action");
   if (!DECISIONS.includes(r.decision)) fail("decision");
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(r.timestamp)) fail("timestamp");
   if (!r.reasons.every((c) => (REASON_CODES as readonly string[]).includes(c))) fail("reasons");
   if (!/^[\w./-]{1,64}$/.test(r.policyVersion)) fail("policyVersion");
   if (r.chainId !== null && !Number.isSafeInteger(r.chainId)) fail("chainId");

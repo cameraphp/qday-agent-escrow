@@ -39,7 +39,7 @@ await runDemoFlow(
     now: async () => Number((await publicClient.getBlock()).timestamp),
     txLink: () => null,
     addressLink: () => null,
-    confirmBuyer: terminalConfirm,
+    confirmBuyer: (question) => terminalConfirm(question, true),
   },
   { amount: 25_000_000n, durationSeconds: 3_600 },
 );

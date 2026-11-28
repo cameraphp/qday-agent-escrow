@@ -15,11 +15,11 @@ import {
   TASK_SCHEMA,
   computeEvidenceHash,
   computeTaskHash,
-  emptyLedger,
+  parseEvidence,
   type Evidence,
   type PaymentTask,
 } from "./agent.ts";
-import { runAgent } from "./agent-service.ts";
+import { loadLedgerFromChain, runAgent } from "./agent-service.ts";
 import { createAuditRecord, type AuditSink } from "./audit.ts";
 import type { AgentActions, BuyerActions, EscrowReader } from "./escrow-client.ts";
 
@@ -95,6 +95,8 @@ export async function runDemoFlow(ctx: DemoContext, opts: DemoOptions): Promise<
   const deliverableHash = keccak256(stringToHex("synthetic translated FAQ text"));
   const runInput = { escrowId: created.escrowId, task, policy: DEFAULT_POLICY, chainId: ctx.chainId };
   const deps = { reader: ctx.reader, agent: ctx.agent, audit: ctx.audit };
+  // Budget and duplicate checks come from the chain, not from a fresh object.
+  const ledger = await loadLedgerFromChain(ctx.reader, ctx.agent.account);
 
   // ---- 2. Incomplete evidence -> HOLD -------------------------------------
   heading("2. Agent evaluates INCOMPLETE evidence");
@@ -105,7 +107,7 @@ export async function runDemoFlow(ctx: DemoContext, opts: DemoOptions): Promise<
     checks: { deliverable_present: true, word_count_ok: false, language_es: true },
     submittedAt: await ctx.now(),
   };
-  const first = await runAgent(deps, { ...runInput, evidence: incomplete, ledger: emptyLedger(), now: await ctx.now() });
+  const first = await runAgent(deps, { ...runInput, evidence: incomplete, ledger, now: await ctx.now() });
   printDecision(first.evaluation.decision, first.evaluation.reasons, first.evaluation.evidenceHash);
   console.log("Transaction     : none — HOLD never touches the chain");
 
@@ -125,7 +127,10 @@ export async function runDemoFlow(ctx: DemoContext, opts: DemoOptions): Promise<
 
   // ---- 4. Explicit buyer approval -----------------------------------------
   heading("4. Buyer reviews and decides (explicit human step)");
-  const recomputed = computeEvidenceHash(complete);
+  // Recompute from the serialised evidence the buyer would actually receive,
+  // not from the in-memory object the agent already holds.
+  const received = parseEvidence(JSON.parse(JSON.stringify(complete)));
+  const recomputed = received ? computeEvidenceHash(received) : null;
   console.log(`Evidence hash on-chain : ${afterRequest.evidenceHash}`);
   console.log(`Evidence hash recomputed from the evidence the buyer received: ${recomputed}`);
   console.log(`Match           : ${recomputed === afterRequest.evidenceHash ? "YES" : "NO — do not approve"}`);
@@ -144,7 +149,11 @@ export async function runDemoFlow(ctx: DemoContext, opts: DemoOptions): Promise<
   };
   if (!approved) {
     ctx.audit.append(createAuditRecord({ ...buyerBase, action: "BUYER_APPROVAL", decision: "BUYER_DECLINED", txHash: null, txStatus: "not_sent" }));
-    console.log("Buyer did NOT approve. Funds remain in escrow; the buyer can refund after the deadline.");
+    console.log("Buyer did NOT approve. Rejecting the request returns the escrow to Funded:");
+    const rejected = await ctx.buyer.rejectRelease(created.escrowId);
+    console.log(`rejectRelease   : ${rejected.hash}  ${link(rejected.hash)}`);
+    console.log(`Escrow status   : ${(await ctx.reader.getEscrow(created.escrowId)).status}`);
+    console.log("The agent may request again with better evidence; funds stay in escrow until the deadline.");
   } else {
     const release = await ctx.buyer.approveRelease(created.escrowId, afterRequest.evidenceHash);
     ctx.audit.append(createAuditRecord({ ...buyerBase, action: "BUYER_APPROVAL", decision: "BUYER_APPROVED", txHash: release.hash, txStatus: "confirmed" }));
@@ -170,14 +179,19 @@ function heading(text: string): void {
 /**
  * Asks the buyer on the terminal. Only the exact word APPROVE counts as yes.
  * Non-interactive runs decline unless DEMO_AUTO_APPROVE=1 is set explicitly.
+ *
+ * `allowAutoApprove` must be true only on the local mock chain. On a real
+ * testnet the human step cannot be skipped by an environment variable, or the
+ * "explicit approval" property would quietly disappear from the demo.
  */
-export async function terminalConfirm(question: string): Promise<boolean> {
-  if (process.env.DEMO_AUTO_APPROVE === "1") {
+export async function terminalConfirm(question: string, allowAutoApprove = false): Promise<boolean> {
+  if (allowAutoApprove && process.env.DEMO_AUTO_APPROVE === "1") {
     console.log(`${question}\n[DEMO_AUTO_APPROVE=1] buyer approval simulated for a non-interactive run.`);
     return true;
   }
   if (!process.stdin.isTTY) {
-    console.log(`${question}\nNo interactive terminal: treating as NOT approved (set DEMO_AUTO_APPROVE=1 to simulate approval).`);
+    const hint = allowAutoApprove ? " (set DEMO_AUTO_APPROVE=1 to simulate approval)" : " (testnet runs require a real terminal)";
+    console.log(`${question}\nNo interactive terminal: treating as NOT approved${hint}.`);
     return false;
   }
   const rl = createInterface({ input: process.stdin, output: process.stdout });
