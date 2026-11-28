@@ -1,0 +1,34 @@
+{
+  "name": "qday-agent-escrow",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Testnet-only tUSD8 escrow for AI-agent services on QDay Aevum Testnet: the agent may request a release, only the buyer can approve it.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.10.0"
+  },
+  "scripts": {
+    "contract:compile": "hardhat build",
+    "build": "hardhat build && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "hardhat test nodejs",
+    "eval": "tsx src/eval.ts",
+    "agent:demo": "tsx src/agent-demo.ts",
+    "demo": "hardhat run scripts/demo-local.ts",
+    "deploy:check": "tsx --env-file-if-exists=.env scripts/deploy.ts",
+    "deploy:aevum": "tsx --env-file-if-exists=.env scripts/deploy.ts --broadcast",
+    "status": "tsx --env-file-if-exists=.env scripts/testnet-status.ts",
+    "abi:export": "tsx scripts/export-abi.ts",
+    "demo:testnet": "tsx --env-file-if-exists=.env scripts/demo-testnet.ts"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-node-test-runner": "^3.1.3",
+    "@nomicfoundation/hardhat-viem": "^3.1.0",
+    "@types/node": "^22.20.7",
+    "hardhat": "^3.23.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "viem": "^2.58.8"
+  }
+}

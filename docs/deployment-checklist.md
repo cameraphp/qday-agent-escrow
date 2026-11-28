@@ -1,0 +1,65 @@
+# Deployment checklist — QDay Aevum Testnet
+
+Testnet only. Never use a mainnet wallet, real funds, a seed phrase, or a key
+that has ever held real value. Do not paste a key into any file in this repo.
+
+## Before you sign anything
+
+- [ ] **Dedicated testnet-only wallet.** Created only for this hackathon; holds
+      only faucet gas and tUSD8. Its key is not stored in the repo, `.env`,
+      shell history files or screenshots.
+- [ ] **Chain ID is `44005`.** Verify it yourself first:
+      ```powershell
+      Invoke-RestMethod -Method Post -Uri https://rpc-test.qday.info -ContentType 'application/json' `
+        -Body '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}'
+      # result must be 0xabe5 (= 44005)
+      ```
+      The scripts also check this automatically and abort on any other value,
+      once at preflight and again immediately before signing.
+- [ ] **Official endpoints only:** RPC `https://rpc-test.qday.info`, explorer
+      `https://explorer-test.qday.info`.
+- [ ] **tUSD8 address is `0x456569838f1d43009A91ebA4263147Afd7233483`**
+      (preflight checks it has code and reports 6 decimals).
+- [ ] If you use a browser wallet at any point, its network panel shows chain
+      ID 44005 before you confirm.
+- [ ] Tests pass locally: `npm test`.
+- [ ] Contract compiled from a clean tree: `npm run contract:compile`.
+- [ ] Deployer has testnet gas (`npm run deploy:check` prints the balance).
+
+## Deploy
+
+```powershell
+cd D:\qday\qday-agent-escrow
+npm run contract:compile
+
+# Key only in this session's memory, typed masked (works in Windows PowerShell 5.1 and 7):
+$env:DEPLOYER_PRIVATE_KEY = [System.Net.NetworkCredential]::new("", (Read-Host -AsSecureString "Testnet-only deployer key")).Password
+
+npm run deploy:check     # preflight + gas estimate, NO signature
+npm run deploy:aevum     # re-checks chain 44005, then signs and broadcasts
+
+Remove-Item Env:DEPLOYER_PRIVATE_KEY
+```
+
+`deploy:aevum` prints the explorer links, verifies on-chain that `token()` is
+tUSD8, and writes `deployments/aevum-testnet.json`.
+
+## After deploying
+
+- [ ] Open the printed explorer link and confirm the contract and creation tx.
+- [ ] Put the address in `.env` as `ESCROW_ADDRESS=0x...` (public value).
+- [ ] `npm run status` shows `token() ... (tUSD8 ✓)` and `escrowCount 0`.
+- [ ] Commit `deployments/aevum-testnet.json` (addresses and tx hash only).
+- [ ] Update the README "Deployment" section with the real address. Do not
+      write an address there that was not actually deployed.
+
+## Testnet demo
+
+```powershell
+# buyer needs tUSD8 + gas, agent needs gas
+$env:BUYER_PRIVATE_KEY = [System.Net.NetworkCredential]::new("", (Read-Host -AsSecureString "Testnet-only buyer key")).Password
+$env:AGENT_PRIVATE_KEY = [System.Net.NetworkCredential]::new("", (Read-Host -AsSecureString "Testnet-only agent key")).Password
+$env:SELLER_ADDRESS = "0x..."   # differs from buyer and agent
+npm run demo:testnet
+Remove-Item Env:BUYER_PRIVATE_KEY, Env:AGENT_PRIVATE_KEY
+```

@@ -1,0 +1,11 @@
+node_modules/
+artifacts/
+cache/
+dist/
+coverage/
+audit/*.jsonl
+.env
+.env.*
+!.env.example
+*.key
+*.pem
