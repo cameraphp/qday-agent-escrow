@@ -1,0 +1,11 @@
+{
+  "network": "qday-aevum-testnet",
+  "chainId": 44005,
+  "contract": "AgentEscrow",
+  "address": "0x54575ad65bfc3b2FA9856bD9AEB0ef1452d7a475",
+  "token": "0x456569838f1d43009A91ebA4263147Afd7233483",
+  "txHash": "0x9f17d24bb629683b5bba9c8daaadd4a42b5727a0abbe13a86adeafa03dbb51e0",
+  "blockNumber": "4353219",
+  "deployer": "0x03CFFaf50865AeB37F4bA42C73D458EE8a737E89",
+  "deployedAt": "2026-11-28T15:00:43.070Z"
+}

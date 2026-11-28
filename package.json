@@ -19,6 +19,7 @@
     "deploy:check": "tsx --env-file-if-exists=.env scripts/deploy.ts",
     "deploy:aevum": "tsx --env-file-if-exists=.env scripts/deploy.ts --broadcast",
     "status": "tsx --env-file-if-exists=.env scripts/testnet-status.ts",
+    "fund:demo": "tsx --env-file-if-exists=.env scripts/fund-demo.ts",
     "abi:export": "tsx scripts/export-abi.ts",
     "demo:testnet": "tsx --env-file-if-exists=.env scripts/demo-testnet.ts"
   },

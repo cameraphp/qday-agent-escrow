@@ -76,3 +76,27 @@ $env:SELLER_ADDRESS = "0x..."   # differs from buyer and agent
 npm run demo:testnet
 Remove-Item Env:BUYER_PRIVATE_KEY, Env:AGENT_PRIVATE_KEY
 ```
+
+## Result (2026-11-28)
+
+Executed end to end on QDay Aevum Testnet.
+
+| | |
+|---|---|
+| AgentEscrow | `0x54575ad65bfc3b2FA9856bD9AEB0ef1452d7a475` |
+| Creation tx | `0x9f17d24bb629683b5bba9c8daaadd4a42b5727a0abbe13a86adeafa03dbb51e0` |
+| Block | `4353219` |
+| Deployer | `0x03CFFaf50865AeB37F4bA42C73D458EE8a737E89` |
+| Gas used | 956,368 at 1 gwei (~0.00096 tQDAY) |
+
+Notes from the real run:
+
+- The web faucet was returning Cloudflare 504s that afternoon, so the 1 tQDAY +
+  5 tUSD8 claim came from the Discord `/faucet` command instead. Same result,
+  no Ethereum mainnet balance required.
+- `npm run status` now falls back to `deployments/aevum-testnet.json` when
+  `ESCROW_ADDRESS` is not set, so the `.env` step above is optional.
+- `npm run fund:demo` funds the buyer and agent from the deployer in one command
+  (0.1 tQDAY each, 2 tUSD8 to the buyer) and refuses to double-fund.
+- The explorer's source verifier is still down, so the contract is not
+  source-verified. The README links the exact commit instead.
