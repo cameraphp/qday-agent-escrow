@@ -40,6 +40,7 @@ await runDemoFlow(
     txLink: () => null,
     addressLink: () => null,
     confirmBuyer: (question) => terminalConfirm(question, true),
+    buyerTxAllowed: true,
   },
   { amount: 25_000_000n, durationSeconds: 3_600 },
 );

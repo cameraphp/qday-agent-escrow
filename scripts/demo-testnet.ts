@@ -52,6 +52,8 @@ async function main(): Promise<void> {
       addressLink: explorerAddressUrl,
       // No auto-approve on a real chain: the human step is the point.
       confirmBuyer: (question) => terminalConfirm(question, false),
+      // Never sign a buyer transaction on a real chain without a terminal.
+      buyerTxAllowed: Boolean(process.stdin.isTTY),
     },
     { amount, durationSeconds: Number(process.env.DEMO_DURATION_SECONDS ?? 3_600) },
   );

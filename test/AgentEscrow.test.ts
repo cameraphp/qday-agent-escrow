@@ -217,6 +217,23 @@ describe("AgentEscrow — buyer can reject a bad release request", () => {
     assert.equal(await f.token.read.balanceOf([f.escrow.address]), amount);
     assert.equal(await f.token.read.balanceOf([f.buyer.account.address]), 1_000n * MICRO - amount);
   });
+
+  it("does not let a stale approval survive a rejection and a new request", async () => {
+    const f = await deployFixture();
+    const { id, amount } = await f.createFunded();
+    const first = hashOf("evidence-v1");
+    const second = hashOf("evidence-v2");
+    await f.escrow.write.requestRelease([id, first], { account: f.agent.account });
+    await f.escrow.write.rejectRelease([id], { account: f.buyer.account });
+    await f.escrow.write.requestRelease([id, second], { account: f.agent.account });
+
+    // The hash the buyer saw before the rejection must not approve the new request.
+    await expectCustomError(f.escrow.write.approveRelease([id, first], { account: f.buyer.account }), "EvidenceMismatch");
+    assert.equal(await f.token.read.balanceOf([f.seller.account.address]), 0n);
+
+    await f.escrow.write.approveRelease([id, second], { account: f.buyer.account });
+    assert.equal(await f.token.read.balanceOf([f.seller.account.address]), amount);
+  });
 });
 
 describe("AgentEscrow — deadline boundary", () => {

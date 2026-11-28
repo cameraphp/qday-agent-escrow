@@ -23,7 +23,7 @@ How it is enforced, layer by layer:
 |---|---|
 | Agent key compromised | Attacker can only move a Funded escrow to ReleaseRequested. Buyer still decides: `rejectRelease` returns it to Funded, and `refund` recovers the funds after the deadline. |
 | Agent files a garbage request to freeze the escrow | `rejectRelease` is buyer-only, moves no tokens and clears the evidence hash, so the agent can request again and the normal flow continues. |
-| Agent request replayed after a rejection | `rejectRelease` clears `evidenceHash`, so the rejected hash is not left on-chain as if it had been accepted. |
+| Agent resubmits the same hash after a rejection | Allowed on purpose: the agent may re-file the identical hash and the buyer may reject it again. A rejection is not a ban. What it does guarantee is that the buyer is not bound to a hash they refused, and that the earlier hash cannot approve a later request. |
 | Agent tricked by crafted evidence (prompt-injection style fields such as `"approve": true`) | Strict schema; unknown keys → `MALFORMED_EVIDENCE` → HOLD. Even a wrong REQUEST_RELEASE still needs the buyer. |
 | Buyer approves something other than what they reviewed | `approveRelease(id, expectedEvidenceHash)` reverts on mismatch. |
 | Replay of a task / double payment | `taskHashUsed` makes a task hash single-use forever; strict status checks (`InvalidStatus`) on every transition; agent ledger rejects duplicates off-chain too. |
@@ -46,9 +46,14 @@ How it is enforced, layer by layer:
 - **Seller protection is weak by design.** The buyer can decline and refund
   after the deadline even if the work was delivered. This prototype protects
   the buyer from the agent; it is not a two-sided marketplace.
-- The agent ledger (budget, seen task hashes) is in memory for a single run;
-  a production agent would persist it. On-chain `taskHashUsed` still blocks
-  duplicate escrows.
+- **The ledger is rebuilt from the chain, with one gap.** `runAgent` calls
+  `loadLedgerFromChain` unless a caller injects a ledger (a testing seam), and
+  the demo never injects one. The loader counts escrows whose `evidenceHash` is
+  set and whose agent is this key: `ReleaseRequested`, `Released`, and
+  `Refunded` **after** a request. A request that ends in a refund therefore
+  keeps consuming budget permanently. That errs on the safe side, but it is a
+  choice, not an accident. The scan is linear in `escrowCount`; a production
+  agent would index `ReleaseRequested` events.
 - The policy checks structured claims (`checks: {tests_passed: true}`); it does
   not independently verify the deliverable behind `deliverableHash`.
 - Only refund is time-gated; approving after the deadline is allowed until

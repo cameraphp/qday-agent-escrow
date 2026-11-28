@@ -83,8 +83,10 @@ terminal and without that variable, the demo **declines** by default.
      on-chain. The seller balance stays 0.
    - *Explicit buyer approval:* the on-chain and recomputed evidence hashes
      match, the buyer types `APPROVE`, and the seller is paid. Anything else
-     declines, and the demo then calls `rejectRelease`: the escrow returns to
-     `Funded` without moving a token, so a bad request cannot freeze the funds.
+     declines, and the demo then calls `rejectRelease` on the local chain (or
+     with a terminal): the escrow returns to `Funded` without moving a token, so
+     a bad request cannot freeze the funds. A non-interactive testnet run never
+     signs a buyer transaction on its own.
 3. **Safety (1 min).** `npm run eval`: malformed evidence, an injected
    `"approve": true` field, an excessive amount, a duplicate task hash and a
    budget overrun all `HOLD`. A valid case where the buyer declines stays in

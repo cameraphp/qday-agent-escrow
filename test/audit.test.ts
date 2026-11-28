@@ -63,6 +63,17 @@ describe("audit log", () => {
     assert.throws(() => createAuditRecord({ ...base, timestamp: fake }), /timestamp/);
   });
 
+  it("ignores a Date subclass that forges its own toISOString", () => {
+    class Forged extends Date {
+      override toISOString(): string {
+        return "1999-01-01T00:00:00.000Z";
+      }
+    }
+    const r = createAuditRecord({ ...base, timestamp: new Forged() });
+    assert.notEqual(r.timestamp, "1999-01-01T00:00:00.000Z");
+    assert.match(r.timestamp, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  });
+
   it("appends JSON lines", () => {
     const dir = mkdtempSync(join(tmpdir(), "qday-audit-"));
     try {

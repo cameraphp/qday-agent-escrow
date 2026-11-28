@@ -213,11 +213,13 @@ describe("canonical JSON", () => {
 });
 
 describe("policy engine — hostile input", () => {
-  it("does not let a __proto__ key collide with a clean evidence hash", () => {
+  it("rejects a __proto__ key and does not let it collide in the hash", () => {
     const task = makeTask();
     const clean = makeEvidence(task);
     const text = JSON.stringify(clean).replace(/^\{/, '{"__proto__":{"approve":true},');
     const polluted = JSON.parse(text) as unknown;
+    // The HOLD below comes from the exact-key check. The assertion that
+    // matters here is the hash: before the fix these two encoded identically.
     assert.notEqual(canonicalJson(polluted), canonicalJson(clean));
     const r = evaluate(input(task, polluted));
     assert.equal(r.decision, "HOLD");

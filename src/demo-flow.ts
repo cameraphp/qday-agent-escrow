@@ -19,7 +19,7 @@ import {
   type Evidence,
   type PaymentTask,
 } from "./agent.ts";
-import { loadLedgerFromChain, runAgent } from "./agent-service.ts";
+import { runAgent } from "./agent-service.ts";
 import { createAuditRecord, type AuditSink } from "./audit.ts";
 import type { AgentActions, BuyerActions, EscrowReader } from "./escrow-client.ts";
 
@@ -40,6 +40,13 @@ export interface DemoContext {
   addressLink: (address: Address) => string | null;
   /** Explicit buyer confirmation. Must return true only on a deliberate "yes". */
   confirmBuyer: (question: string) => Promise<boolean>;
+  /**
+   * True when a buyer transaction may be sent after a decline: always on the
+   * local mock chain, and on a real chain only with an interactive terminal.
+   * Prevents an unattended testnet run from signing a transaction nobody asked
+   * for.
+   */
+  buyerTxAllowed: boolean;
 }
 
 export interface DemoOptions {
@@ -95,8 +102,6 @@ export async function runDemoFlow(ctx: DemoContext, opts: DemoOptions): Promise<
   const deliverableHash = keccak256(stringToHex("synthetic translated FAQ text"));
   const runInput = { escrowId: created.escrowId, task, policy: DEFAULT_POLICY, chainId: ctx.chainId };
   const deps = { reader: ctx.reader, agent: ctx.agent, audit: ctx.audit };
-  // Budget and duplicate checks come from the chain, not from a fresh object.
-  const ledger = await loadLedgerFromChain(ctx.reader, ctx.agent.account);
 
   // ---- 2. Incomplete evidence -> HOLD -------------------------------------
   heading("2. Agent evaluates INCOMPLETE evidence");
@@ -107,14 +112,14 @@ export async function runDemoFlow(ctx: DemoContext, opts: DemoOptions): Promise<
     checks: { deliverable_present: true, word_count_ok: false, language_es: true },
     submittedAt: await ctx.now(),
   };
-  const first = await runAgent(deps, { ...runInput, evidence: incomplete, ledger, now: await ctx.now() });
+  const first = await runAgent(deps, { ...runInput, evidence: incomplete, now: await ctx.now() });
   printDecision(first.evaluation.decision, first.evaluation.reasons, first.evaluation.evidenceHash);
   console.log("Transaction     : none — HOLD never touches the chain");
 
   // ---- 3. Complete evidence -> REQUEST_RELEASE ----------------------------
   heading("3. Agent evaluates COMPLETE evidence");
   const complete: Evidence = { ...incomplete, checks: { ...incomplete.checks, word_count_ok: true }, submittedAt: await ctx.now() };
-  const second = await runAgent(deps, { ...runInput, evidence: complete, ledger: first.ledger, now: await ctx.now() });
+  const second = await runAgent(deps, { ...runInput, evidence: complete, now: await ctx.now() });
   printDecision(second.evaluation.decision, second.evaluation.reasons, second.evaluation.evidenceHash);
   if (!second.tx || second.evaluation.decision !== "REQUEST_RELEASE") {
     console.log("Agent did not request a release; demo stops here. Funds stay in escrow.");
@@ -148,12 +153,19 @@ export async function runDemoFlow(ctx: DemoContext, opts: DemoOptions): Promise<
     evidenceHash: afterRequest.evidenceHash,
   };
   if (!approved) {
-    ctx.audit.append(createAuditRecord({ ...buyerBase, action: "BUYER_APPROVAL", decision: "BUYER_DECLINED", txHash: null, txStatus: "not_sent" }));
-    console.log("Buyer did NOT approve. Rejecting the request returns the escrow to Funded:");
-    const rejected = await ctx.buyer.rejectRelease(created.escrowId);
-    console.log(`rejectRelease   : ${rejected.hash}  ${link(rejected.hash)}`);
-    console.log(`Escrow status   : ${(await ctx.reader.getEscrow(created.escrowId)).status}`);
-    console.log("The agent may request again with better evidence; funds stay in escrow until the deadline.");
+    console.log("Buyer did NOT approve.");
+    if (!ctx.buyerTxAllowed) {
+      // Non-interactive real-chain run: do not sign on the buyer's behalf.
+      ctx.audit.append(createAuditRecord({ ...buyerBase, action: "BUYER_APPROVAL", decision: "BUYER_DECLINED", txHash: null, txStatus: "not_sent" }));
+      console.log("No terminal and not the local chain: no rejection sent.");
+      console.log("The request stays pending; the buyer can reject or refund later.");
+    } else {
+      const rejected = await ctx.buyer.rejectRelease(created.escrowId);
+      ctx.audit.append(createAuditRecord({ ...buyerBase, action: "BUYER_REJECTION", decision: "BUYER_REJECTED", txHash: rejected.hash, txStatus: "confirmed" }));
+      console.log(`rejectRelease   : ${rejected.hash}  ${link(rejected.hash)}`);
+      console.log(`Escrow status   : ${(await ctx.reader.getEscrow(created.escrowId)).status}`);
+      console.log("No tokens moved. The agent may request again with better evidence; funds stay in escrow until the deadline.");
+    }
   } else {
     const release = await ctx.buyer.approveRelease(created.escrowId, afterRequest.evidenceHash);
     ctx.audit.append(createAuditRecord({ ...buyerBase, action: "BUYER_APPROVAL", decision: "BUYER_APPROVED", txHash: release.hash, txStatus: "confirmed" }));

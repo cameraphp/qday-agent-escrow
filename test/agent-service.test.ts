@@ -8,7 +8,7 @@ import { DEFAULT_POLICY, EVIDENCE_SCHEMA, TASK_SCHEMA, computeEvidenceHash, comp
 import { loadLedgerFromChain, runAgent } from "../src/agent-service.ts";
 import { MemoryAuditSink } from "../src/audit.ts";
 import { LOCAL_HARDHAT_CHAIN_ID, WrongChainError } from "../src/config.ts";
-import { createAgentActions, createBuyerActions, createEscrowReader, type EscrowTarget } from "../src/escrow-client.ts";
+import { TransactionRevertedError, createAgentActions, createBuyerActions, createEscrowReader, type EscrowTarget } from "../src/escrow-client.ts";
 import { MICRO, deployFixture, hashOf } from "./helpers.ts";
 
 async function setup(amount = 25n * MICRO) {
@@ -135,15 +135,25 @@ describe("agent service", () => {
     );
   });
 
-  it("rebuilds the budget from the chain, so a fresh ledger cannot bypass the cap", async () => {
+  it("derives the ledger from the chain, so a caller cannot reset the cap", async () => {
     const s = await setup(30n * MICRO);
     await runAgent(
       { reader: s.reader, agent: s.agent, audit: new MemoryAuditSink() },
-      { escrowId: s.escrowId, task: s.task, evidence: s.evidence, policy: DEFAULT_POLICY, ledger: emptyLedger(), now: Number(await s.f.now()), chainId: LOCAL_HARDHAT_CHAIN_ID },
+      { escrowId: s.escrowId, task: s.task, evidence: s.evidence, policy: DEFAULT_POLICY, now: Number(await s.f.now()), chainId: LOCAL_HARDHAT_CHAIN_ID },
     );
     const ledger = await loadLedgerFromChain(s.reader, s.agent.account);
     assert.equal(ledger.totalRequested, 30n * MICRO);
     assert.ok(ledger.requestedTaskHashes.has(computeTaskHash(s.task)));
+
+    // Same escrow again, with no ledger supplied: the service must see the
+    // request it already sent, not start from zero.
+    const again = await runAgent(
+      { reader: s.reader, agent: s.agent, audit: new MemoryAuditSink() },
+      { escrowId: s.escrowId, task: s.task, evidence: s.evidence, policy: DEFAULT_POLICY, now: Number(await s.f.now()), chainId: LOCAL_HARDHAT_CHAIN_ID },
+    );
+    assert.equal(again.evaluation.decision, "HOLD");
+    assert.ok(again.evaluation.reasons.includes("DUPLICATE_TASK"));
+    assert.equal(again.tx, null);
   });
 
   it("does not count a rejected request against the budget", async () => {
@@ -155,5 +165,27 @@ describe("agent service", () => {
     const after = await loadLedgerFromChain(s.reader, s.agent.account);
     assert.equal(after.totalRequested, 0n);
     assert.equal(after.requestedTaskHashes.size, 0);
+  });
+
+  it("records the hash of a transaction that reverted on inclusion", async () => {
+    const s = await setup();
+    const audit = new MemoryAuditSink();
+    const revertedHash = hashOf("reverted-tx");
+    const failing = {
+      account: s.agent.account,
+      requestRelease: async () => {
+        throw new TransactionRevertedError(revertedHash, "reverted");
+      },
+    };
+    await assert.rejects(
+      runAgent(
+        { reader: s.reader, agent: failing, audit },
+        { escrowId: s.escrowId, task: s.task, evidence: s.evidence, policy: DEFAULT_POLICY, now: Number(await s.f.now()), chainId: LOCAL_HARDHAT_CHAIN_ID },
+      ),
+      TransactionRevertedError,
+    );
+    assert.equal(audit.records.length, 1);
+    assert.equal(audit.records[0]?.txStatus, "failed");
+    assert.equal(audit.records[0]?.txHash, revertedHash);
   });
 });

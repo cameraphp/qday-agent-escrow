@@ -14,8 +14,8 @@ import { AGENT_DECISIONS, REASON_CODES, type AgentDecision, type ReasonCode } fr
 
 export const AUDIT_SCHEMA = "qday-escrow-audit/v1";
 
-export type AuditAction = "AGENT_DECISION" | "BUYER_APPROVAL" | "BUYER_REFUND";
-export type AuditDecision = AgentDecision | "BUYER_APPROVED" | "BUYER_DECLINED" | "REFUNDED";
+export type AuditAction = "AGENT_DECISION" | "BUYER_APPROVAL" | "BUYER_REJECTION" | "BUYER_REFUND";
+export type AuditDecision = AgentDecision | "BUYER_APPROVED" | "BUYER_DECLINED" | "BUYER_REJECTED" | "REFUNDED";
 export type TxStatus = "not_sent" | "confirmed" | "failed";
 
 export interface AuditRecord {
@@ -37,8 +37,8 @@ export interface AuditRecord {
 export type AuditInput = Omit<AuditRecord, "schema" | "timestamp"> & { timestamp?: Date };
 
 const HASH32 = /^0x[0-9a-fA-F]{64}$/;
-const DECISIONS: readonly string[] = [...AGENT_DECISIONS, "BUYER_APPROVED", "BUYER_DECLINED", "REFUNDED"];
-const ACTIONS: readonly string[] = ["AGENT_DECISION", "BUYER_APPROVAL", "BUYER_REFUND"];
+const DECISIONS: readonly string[] = [...AGENT_DECISIONS, "BUYER_APPROVED", "BUYER_DECLINED", "BUYER_REJECTED", "REFUNDED"];
+const ACTIONS: readonly string[] = ["AGENT_DECISION", "BUYER_APPROVAL", "BUYER_REJECTION", "BUYER_REFUND"];
 const TX_STATUSES: readonly string[] = ["not_sent", "confirmed", "failed"];
 
 export function createAuditRecord(input: AuditInput): AuditRecord {
@@ -50,7 +50,9 @@ export function createAuditRecord(input: AuditInput): AuditRecord {
   }
   const record: AuditRecord = {
     schema: AUDIT_SCHEMA,
-    timestamp: at.toISOString(),
+    // Call the prototype method directly: a Date subclass (or an own property
+    // on a real Date) must not be able to forge a different timestamp.
+    timestamp: Date.prototype.toISOString.call(at),
     action: input.action,
     decision: input.decision,
     reasons: [...input.reasons],

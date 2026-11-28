@@ -38,7 +38,12 @@ export interface AgentRunInput {
   task: unknown;
   evidence: unknown;
   policy: PolicyConfig;
-  ledger: AgentLedger;
+  /**
+   * Optional testing seam. Omit it in production and in the demo: the service
+   * then rebuilds the ledger from the chain, so a caller cannot reset the
+   * cumulative budget by handing in a fresh object.
+   */
+  ledger?: AgentLedger;
   now: number;
   chainId: number;
 }
@@ -59,11 +64,13 @@ export async function runAgent(
   if (onchain.status !== "None" && getAddress(onchain.agent) !== getAddress(deps.agent.account)) {
     throw new Error(`Account ${deps.agent.account} is not the agent of escrow ${input.escrowId}`);
   }
+  // Budget and duplicate checks come from the chain unless a test injects one.
+  const ledger = input.ledger ?? (await loadLedgerFromChain(deps.reader, deps.agent.account));
   const evaluation = evaluate({
     task: input.task,
     evidence: input.evidence,
     escrow: onchain.status === "None" ? null : onchain,
-    ledger: input.ledger,
+    ledger,
     policy: input.policy,
     now: input.now,
   });
@@ -81,13 +88,13 @@ export async function runAgent(
 
   if (evaluation.decision !== "REQUEST_RELEASE" || !evaluation.evidenceHash) {
     deps.audit.append(createAuditRecord({ ...base, txHash: null, txStatus: "not_sent" }));
-    return { evaluation, tx: null, ledger: input.ledger };
+    return { evaluation, tx: null, ledger };
   }
 
   try {
     const tx = await deps.agent.requestRelease(input.escrowId, evaluation.evidenceHash);
     deps.audit.append(createAuditRecord({ ...base, txHash: tx.hash, txStatus: "confirmed" }));
-    return { evaluation, tx, ledger: recordRequest(input.ledger, evaluation) };
+    return { evaluation, tx, ledger: recordRequest(ledger, evaluation) };
   } catch (error) {
     // Keep the hash of a transaction that was broadcast and then reverted: the
     // audit trail is useless if the one identifier that matters is dropped.
