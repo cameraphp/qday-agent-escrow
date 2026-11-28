@@ -5,6 +5,19 @@ that has ever held real value. Do not paste a key into any file in this repo.
 
 ## Before you sign anything
 
+- [ ] **Gas from the official faucet:** <https://faucet.qday.info/en>. It pays
+      5 tQDAY per claim, once every 24 h per address, and it sends the
+      transaction for you, so the wallet needs no gas to claim. Deployment costs
+      about **0.001 tQDAY** (956,368 gas at 1 gwei), so one claim covers the
+      whole hackathon. The same page has a **tUSD8** tab for the buyer wallet.
+- [ ] **Faucet anti-abuse rule:** the recipient must already hold about
+      `0.0001 ETH`, or `1 USDT`, or `1 USDC` **on Ethereum mainnet**. A brand-new
+      throwaway address is rejected. Fund the address you plan to use, or reuse
+      one that already has a small mainnet balance.
+- [ ] **Minimum viable set:** two keys and one address are enough. The deployer
+      can also be the buyer (it needs gas **and** tUSD8); the agent needs gas
+      only; `SELLER_ADDRESS` can be any address you control and needs no key.
+      Using three distinct accounts is clearer in the demo.
 - [ ] **Dedicated testnet-only wallet.** Created only for this hackathon; holds
       only faucet gas and tUSD8. Its key is not stored in the repo, `.env`,
       shell history files or screenshots.
